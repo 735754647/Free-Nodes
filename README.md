@@ -100,7 +100,7 @@ Value: 每行一个订阅地址
 | `MIN_SPEED_MBPS` | `0.1` | 最低下载速度；低于 `0.1 Mbps` 或未完成下载测速的节点不会发布 |
 | `GEOIP_TEST_URLS` | Cloudflare trace + country.is | 依次通过节点查询实际出口 IP 和国家代码 |
 | `GEOIP_WORKERS` | `64` | 并发查询真实出口国家数量；每个节点使用独立本地 Mihomo 入口 |
-| `SPEED_TEST_ENABLED` | `0`（本地脚本）；Actions 为 `1` | `0` 关闭下载测速；`1` 对全部延迟通过节点执行下载测速并应用最低速度过滤 |
+| `SPEED_TEST_ENABLED` | `0` | `0` 关闭下载测速；本地脚本加 `-EnableSpeedTest` 后才执行下载测速和最低速度过滤 |
 | `SPEED_TEST_LIMIT` | `0` | `0` 表示对全部延迟测试通过的节点执行下载测速 |
 | `SPEED_TEST_BYTES` | `1000000` | 启用测速后每个节点下载约 1 MB，用于筛选而非精确带宽评测 |
 | `SPEED_TIMEOUT_SECONDS` | `8` | 单个节点下载测速读取超时 |

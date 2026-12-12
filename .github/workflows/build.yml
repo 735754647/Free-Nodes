@@ -267,8 +267,8 @@ jobs:
           MIN_SPEED_MBPS: "0.1"
           GEOIP_TEST_URLS: "https://www.cloudflare.com/cdn-cgi/trace,https://api.country.is/"
           GEOIP_WORKERS: "64"
-          # Test every latency-reachable node's data path before publishing.
-          SPEED_TEST_ENABLED: "1"
+          # Download speed testing remains disabled; latency testing covers every node.
+          SPEED_TEST_ENABLED: "0"
           SPEED_TEST_LIMIT: "0"
           SPEED_TEST_BYTES: "1000000"
           SPEED_TIMEOUT_SECONDS: "8"
