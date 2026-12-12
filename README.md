@@ -27,7 +27,7 @@
 - 从多个公开订阅、文本文件或网页抓取节点
 - 支持普通文本、Base64 订阅、HTML 中的节点链接和 Clash YAML
 - 支持解析 `VLESS`、`VMess`、`Trojan`、`Shadowsocks`、`Hysteria`、`Hysteria2`、`AnyTLS` 和 `TUIC`；Hysteria 与 AnyTLS 从 Clash/Mihomo YAML 导入
-- 根据协议参数进行规范化去重，而不是只比较节点名称
+- 按协议、入口、认证和传输参数规范化去重；会合并 URI/YAML 中仅缺省值不同的同一节点，但保留不同 UUID、密码或传输路径的节点
 - 在加载代理内核前并发检测去重后的入口 IP/域名与端口，快速剔除本地 TCP 不可达节点
 - 使用 Mihomo 测试代理连通性、延迟和限定大小的下载速度
 - 自动过滤不可用节点，并按速度和延迟排序
@@ -100,7 +100,7 @@ Value: 每行一个订阅地址
 | `MIN_SPEED_MBPS` | `0.1` | 最低下载速度；低于 `0.1 Mbps` 或未完成下载测速的节点不会发布 |
 | `GEOIP_TEST_URLS` | Cloudflare trace + country.is | 依次通过节点查询实际出口 IP 和国家代码 |
 | `GEOIP_WORKERS` | `64` | 并发查询真实出口国家数量；每个节点使用独立本地 Mihomo 入口 |
-| `SPEED_TEST_ENABLED` | `0` | `0` 关闭下载测速；改成 `1` 可恢复测速和最低速度过滤 |
+| `SPEED_TEST_ENABLED` | `0`（本地脚本）；Actions 为 `1` | `0` 关闭下载测速；`1` 对全部延迟通过节点执行下载测速并应用最低速度过滤 |
 | `SPEED_TEST_LIMIT` | `0` | `0` 表示对全部延迟测试通过的节点执行下载测速 |
 | `SPEED_TEST_BYTES` | `1000000` | 启用测速后每个节点下载约 1 MB，用于筛选而非精确带宽评测 |
 | `SPEED_TIMEOUT_SECONDS` | `8` | 单个节点下载测速读取超时 |

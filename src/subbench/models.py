@@ -20,11 +20,7 @@ class Node:
 
     def canonical_key(self) -> str:
         if self.clash:
-            normalized = {
-                key: value
-                for key, value in self.clash.items()
-                if key not in {"name", "dialer-proxy"}
-            }
+            normalized = _canonical_proxy(self.clash)
             return json.dumps(normalized, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
 
         parsed = urlsplit(self.uri)
@@ -48,3 +44,47 @@ class Node:
             "speed_mbps": self.speed_mbps,
             "error": self.error,
         }
+
+
+def _canonical_proxy(proxy: dict[str, Any]) -> dict[str, Any]:
+    """Normalize equivalent URI/YAML defaults before deduplication."""
+    normalized = {
+        key: value
+        for key, value in proxy.items()
+        if key not in {"name", "dialer-proxy"}
+    }
+    scheme = str(normalized.get("type", "")).strip().lower()
+    if scheme:
+        normalized["type"] = scheme
+    if isinstance(normalized.get("server"), str):
+        normalized["server"] = normalized["server"].strip().lower()
+    if "port" in normalized:
+        try:
+            normalized["port"] = int(normalized["port"])
+        except (TypeError, ValueError):
+            pass
+
+    # URI parsers include these defaults while many Clash YAML sources omit them.
+    # They describe the same node and should not defeat deduplication.
+    normalized.pop("udp", None)
+    if str(normalized.get("network", "tcp")).strip().lower() == "tcp":
+        normalized.pop("network", None)
+    if scheme == "vless":
+        if str(normalized.get("encryption", "none")).strip().lower() == "none":
+            normalized.pop("encryption", None)
+    elif scheme == "vmess":
+        if str(normalized.get("cipher", "auto")).strip().lower() == "auto":
+            normalized.pop("cipher", None)
+        try:
+            if int(normalized.get("alterId", 0) or 0) == 0:
+                normalized.pop("alterId", None)
+        except (TypeError, ValueError):
+            pass
+
+    for key in ("tls", "skip-cert-verify"):
+        if normalized.get(key) is False:
+            normalized.pop(key, None)
+    for key in ("sni", "servername", "client-fingerprint"):
+        if normalized.get(key) in {None, ""}:
+            normalized.pop(key, None)
+    return normalized

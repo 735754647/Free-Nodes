@@ -4,6 +4,7 @@ import unittest
 
 import yaml
 
+from subbench.models import Node
 from subbench.parsers import clash_to_uri, parse_document, parse_uri
 
 
@@ -132,6 +133,51 @@ proxies:
             "b",
         )
         self.assertEqual(first.canonical_key(), second.canonical_key())
+
+    def test_uri_and_yaml_defaults_share_deduplication_key(self):
+        uri_node = parse_uri(
+            "vmess://eyJhZGQiOiJFeGFtcGxlLmNvbSIsInBvcnQiOiI0NDMiLCJpZCI6IjAwMDAwMDAwLTAwMDAtNDAwMC04MDAwLTAwMDAwMDAwMDAwMSIsImFpZCI6IjAiLCJzY3kiOiJhdXRvIiwibmV0IjoidGNwIn0=",
+            "uri",
+        )
+        yaml_node = parse_document(
+            "proxies:\n"
+            "  - name: another label\n"
+            "    type: vmess\n"
+            "    server: example.com\n"
+            "    port: 443\n"
+            "    uuid: 00000000-0000-4000-8000-000000000001\n",
+            "yaml",
+        )[0]
+        self.assertEqual(uri_node.canonical_key(), yaml_node.canonical_key())
+
+    def test_deduplication_keeps_different_transport_parameters(self):
+        first = Node(
+            uri="",
+            scheme="vmess",
+            name="one",
+            clash={
+                "name": "one",
+                "type": "vmess",
+                "server": "example.com",
+                "port": 443,
+                "uuid": "id",
+                "network": "ws",
+                "ws-opts": {"path": "/one"},
+            },
+            source="one",
+        )
+        second = Node(
+            uri="",
+            scheme="vmess",
+            name="two",
+            clash={
+                **first.clash,
+                "name": "two",
+                "ws-opts": {"path": "/two"},
+            },
+            source="two",
+        )
+        self.assertNotEqual(first.canonical_key(), second.canonical_key())
 
     def test_shadowsocks_legacy_cipher_is_normalized(self):
         credential = base64.urlsafe_b64encode(b"chacha20-poly1305:secret").decode().rstrip("=")
