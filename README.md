@@ -28,6 +28,7 @@
 - 支持普通文本、Base64 订阅、HTML 中的节点链接和 Clash YAML
 - 支持解析 `VLESS`、`VMess`、`Trojan`、`Shadowsocks`、`Hysteria`、`Hysteria2`、`AnyTLS` 和 `TUIC`；Hysteria 与 AnyTLS 从 Clash/Mihomo YAML 导入
 - 按协议、入口、认证和传输参数规范化去重；会合并 URI/YAML 中仅缺省值不同的同一节点，但保留不同 UUID、密码或传输路径的节点
+- 所有来源汇总后、测速前统一去重一次：V2Ray 协议按客户端连接字段比较，Clash 专用协议按规范化配置比较；每个唯一节点参与延迟测试，导出时不再去重，日志记录原始数、重复数和唯一节点数
 - 在加载代理内核前并发检测去重后的入口 IP/域名与端口，快速剔除本地 TCP 不可达节点
 - 使用 Mihomo 测试代理连通性、延迟和限定大小的下载速度
 - 自动过滤不可用节点，并按速度和延迟排序
@@ -170,6 +171,7 @@ Before the first deployment, open `Settings → Pages` and select **GitHub Actio
 - Accepts plain URI lists, Base64 subscriptions, HTML links, and Clash YAML
 - Parses `VLESS`, `VMess`, `Trojan`, `Shadowsocks`, `Hysteria`, `Hysteria2`, `AnyTLS`, and `TUIC`; Hysteria and AnyTLS are accepted from Clash/Mihomo YAML
 - Deduplicates nodes by normalized connection parameters
+- Deduplicates all sources together once before benchmarking, using client connection fields for V2Ray protocols and normalized configuration for Clash-only protocols; every unique candidate reaches latency testing, with no second deduplication during export and counts logged before testing
 - Concurrently checks unique entry hosts and ports before loading Mihomo
 - Uses Mihomo for real proxy connectivity, latency, and bounded download tests
 - Filters failed nodes and sorts successful results by speed and latency

@@ -5,6 +5,8 @@ from dataclasses import dataclass, field
 from typing import Any
 from urllib.parse import urlsplit, urlunsplit
 
+from .identity import v2ray_uri_key
+
 
 @dataclass
 class Node:
@@ -19,6 +21,8 @@ class Node:
     metadata: dict[str, Any] = field(default_factory=dict)
 
     def canonical_key(self) -> str:
+        if self.uri and self.scheme in {"vless", "vmess", "trojan", "ss"}:
+            return v2ray_uri_key(self.uri)
         if self.clash:
             normalized = _canonical_proxy(self.clash)
             return json.dumps(normalized, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
@@ -87,4 +91,11 @@ def _canonical_proxy(proxy: dict[str, Any]) -> dict[str, Any]:
     for key in ("sni", "servername", "client-fingerprint"):
         if normalized.get(key) in {None, ""}:
             normalized.pop(key, None)
+    if normalized.get("sni") == normalized.get("servername"):
+        # Sources may supply both names. Remove only the redundant alias, not
+        # a different SNI or an alias-only value that needs parser validation.
+        if scheme in {"vless", "vmess"}:
+            normalized.pop("sni", None)
+        elif scheme == "trojan":
+            normalized.pop("servername", None)
     return normalized

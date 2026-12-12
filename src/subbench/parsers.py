@@ -306,6 +306,8 @@ def _parse_vmess(uri: str, source: str) -> Node:
             proxy["servername"] = str(data["sni"])
         if data.get("fp"):
             proxy["client-fingerprint"] = str(data["fp"])
+        if data.get("alpn"):
+            proxy["alpn"] = [item.strip() for item in str(data["alpn"]).split(",") if item.strip()]
         if _truthy(str(data.get("allowInsecure", ""))) or _truthy(str(data.get("insecure", ""))):
             proxy["skip-cert-verify"] = True
     if data.get("scy") != cipher:
@@ -336,6 +338,10 @@ def _parse_trojan(uri: str, source: str) -> Node:
     server_name = _first(query, "sni")
     if server_name:
         proxy["sni"] = server_name
+    if _first(query, "fp"):
+        proxy["client-fingerprint"] = _first(query, "fp")
+    if _first(query, "alpn"):
+        proxy["alpn"] = [item.strip() for item in _first(query, "alpn").split(",") if item.strip()]
     if _truthy(_first(query, "allowInsecure")) or _truthy(_first(query, "insecure")):
         proxy["skip-cert-verify"] = True
     _apply_transport(proxy, query)
@@ -460,6 +466,10 @@ def parse_clash_proxy(proxy: dict[str, Any], source: str) -> Node:
         raise ValueError("missing Clash endpoint")
     name = str(clash.get("name") or f"{scheme.upper()} {clash['server']}:{clash['port']}")
     clash["name"] = name
+    if scheme in {"vless", "vmess"} and not clash.get("servername") and clash.get("sni"):
+        clash["servername"] = clash["sni"]
+    elif scheme == "trojan" and not clash.get("sni") and clash.get("servername"):
+        clash["sni"] = clash["servername"]
     if scheme == "vless":
         _validate_vless_encryption(str(clash.get("encryption", "none")))
     if scheme == "vmess":
@@ -483,6 +493,9 @@ def clash_to_uri(proxy: dict[str, Any]) -> str:
     name = quote(str(proxy.get("name", "")))
 
     if scheme == "vmess":
+        transport: dict[str, str] = {}
+        _transport_to_query(proxy, transport)
+        network = transport["type"]
         data: dict[str, Any] = {
             "v": "2",
             "ps": str(proxy.get("name", "")),
@@ -491,31 +504,47 @@ def clash_to_uri(proxy: dict[str, Any]) -> str:
             "id": str(proxy["uuid"]),
             "aid": str(proxy.get("alterId", 0)),
             "scy": _normalize_vmess_cipher(proxy.get("cipher")),
-            "net": str(proxy.get("network", "tcp")),
-            "type": "none",
-            "host": "",
-            "path": "",
+            "net": network,
+            "type": transport.get("mode", "") if network in {"grpc", "xhttp"} else "none",
+            "host": transport.get("authority" if network == "grpc" else "host", ""),
+            "path": transport.get("serviceName" if network == "grpc" else "path", ""),
             "tls": "tls" if proxy.get("tls") else "",
-            "sni": str(proxy.get("servername", "")),
+            "sni": str(proxy.get("servername") or proxy.get("sni") or ""),
+            "fp": str(proxy.get("client-fingerprint") or ""),
+            "alpn": ",".join(proxy.get("alpn") or []),
         }
-        if proxy.get("network") == "ws":
-            options = proxy.get("ws-opts", {})
-            data["path"] = str(options.get("path", "/"))
-            data["host"] = str(options.get("headers", {}).get("Host", ""))
+        if proxy.get("skip-cert-verify"):
+            data["insecure"] = "1"
+        if transport.get("extra"):
+            data["extra"] = transport["extra"]
         return f"vmess://{_b64encode(json.dumps(data, separators=(',', ':')).encode('utf-8'))}"
 
     if scheme == "ss":
         credential = _b64encode(f"{proxy['cipher']}:{proxy['password']}".encode("utf-8"))
-        return f"ss://{credential}@{host}:{port}#{name}"
+        plugin_query = ""
+        if proxy.get("plugin"):
+            plugin_parts = [str(proxy["plugin"])]
+            for key, value in proxy.get("plugin-opts", {}).items():
+                if value is True:
+                    plugin_parts.append(key)
+                else:
+                    rendered = str(value).lower() if isinstance(value, bool) else str(value)
+                    plugin_parts.append(f"{key}={rendered}")
+            plugin_query = "?" + urlencode({"plugin": ";".join(plugin_parts)})
+        return f"ss://{credential}@{host}:{port}{plugin_query}#{name}"
 
     if scheme == "vless":
         query: dict[str, str] = {"encryption": str(proxy.get("encryption", "none"))}
         query["security"] = "reality" if proxy.get("reality-opts") else ("tls" if proxy.get("tls") else "none")
         _transport_to_query(proxy, query)
-        if proxy.get("servername"):
-            query["sni"] = str(proxy["servername"])
+        if proxy.get("servername") or proxy.get("sni"):
+            query["sni"] = str(proxy.get("servername") or proxy["sni"])
         if proxy.get("client-fingerprint"):
             query["fp"] = str(proxy["client-fingerprint"])
+        if proxy.get("alpn"):
+            query["alpn"] = ",".join(proxy["alpn"])
+        if proxy.get("skip-cert-verify"):
+            query["allowInsecure"] = "1"
         if proxy.get("flow"):
             query["flow"] = str(proxy["flow"])
         reality = proxy.get("reality-opts", {})
@@ -527,8 +556,14 @@ def clash_to_uri(proxy: dict[str, Any]) -> str:
     if scheme == "trojan":
         query = {}
         _transport_to_query(proxy, query)
-        if proxy.get("sni"):
-            query["sni"] = str(proxy["sni"])
+        if proxy.get("sni") or proxy.get("servername"):
+            query["sni"] = str(proxy.get("sni") or proxy["servername"])
+        if proxy.get("client-fingerprint"):
+            query["fp"] = str(proxy["client-fingerprint"])
+        if proxy.get("alpn"):
+            query["alpn"] = ",".join(proxy["alpn"])
+        if proxy.get("skip-cert-verify"):
+            query["allowInsecure"] = "1"
         return f"trojan://{quote(str(proxy['password']))}@{host}:{port}?{urlencode(query)}#{name}"
 
     if scheme == "hysteria2":
@@ -559,18 +594,25 @@ def clash_to_uri(proxy: dict[str, Any]) -> str:
 def _transport_to_query(proxy: dict[str, Any], query: dict[str, str]) -> None:
     network = str(proxy.get("network", "tcp"))
     query["type"] = network
-    if network == "ws":
-        options = proxy.get("ws-opts", {})
+    if network in {"ws", "httpupgrade"}:
+        options = proxy.get("ws-opts" if network == "ws" else "http-upgrade-opts", {})
         query["path"] = str(options.get("path", "/"))
         host = options.get("headers", {}).get("Host")
         if host:
             query["host"] = str(host)
     elif network == "grpc":
-        query["serviceName"] = str(proxy.get("grpc-opts", {}).get("grpc-service-name", ""))
+        options = proxy.get("grpc-opts", {})
+        query["serviceName"] = str(options.get("grpc-service-name", ""))
+        if options.get("grpc-authority"):
+            query["authority"] = str(options["grpc-authority"])
+        if options.get("grpc-mode"):
+            query["mode"] = str(options["grpc-mode"])
     elif network == "xhttp":
         options = proxy.get("xhttp-opts", {})
         if options.get("path"):
             query["path"] = str(options["path"])
+        if options.get("host"):
+            query["host"] = str(options["host"])
         if options.get("mode"):
             query["mode"] = str(options["mode"])
         if options.get("extra"):

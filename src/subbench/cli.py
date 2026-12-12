@@ -109,6 +109,11 @@ def run(args: argparse.Namespace) -> int:
     unique: dict[str, Node] = {}
     for node in nodes:
         unique.setdefault(node.canonical_key(), node)
+    print(
+        f"Candidate deduplication: {len(nodes)} parsed, "
+        f"{len(nodes) - len(unique)} duplicates removed, {len(unique)} unique nodes.",
+        flush=True,
+    )
     nodes = list(unique.values())
     max_nodes = _int_env("MAX_NODES", 0)
     if max_nodes > 0:
