@@ -72,6 +72,8 @@ Value: 每行一个订阅地址
 
 `SOURCE_URLS` 会和 `config/sources.txt` 中的公开来源一起处理。请注意：即使来源保存在 Secret 中，GitHub Pages 生成的节点订阅仍然是公开的。
 
+Actions 日志会标明各来源的抓取阶段、重试、最终失败原因和解析节点数，并汇总成功与失败来源数量。重试日志不会打印订阅 URL 中的路径或密钥；详细错误也会写入 `report.json`。
+
 ### 测速设置
 
 可在 [`.github/workflows/build.yml`](.github/workflows/build.yml) 中调整：
@@ -201,6 +203,8 @@ https://example.org/nodes.txt
 ```
 
 Store tokenized or private source URLs in the `SOURCE_URLS` GitHub Actions secret as newline-separated values. Do not commit subscription tokens to a public repository. Remember that the generated GitHub Pages subscriptions remain public even when the input URL is stored as a secret.
+
+Actions logs identify each source's fetch stage, retries, final failure reason, and parsed node count, followed by successful and failed source totals. Retry logs omit subscription URL paths and tokens; errors are also recorded in `report.json`.
 
 ### Benchmark Configuration
 

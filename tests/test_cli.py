@@ -1,7 +1,9 @@
 import base64
+import io
 import json
 import os
 import unittest
+from contextlib import redirect_stdout
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
@@ -15,6 +17,31 @@ from subbench.sources import SourceResult, SourceSpec
 
 
 class CliDeduplicationTests(unittest.TestCase):
+    def test_source_summary_counts_failures_and_empty_subscriptions_separately_from_success(self):
+        specs = [SourceSpec(name, "https://example.com/" + name) for name in ("good", "failed", "empty")]
+        results = [
+            SourceResult(specs[0], "trojan://password@example.com:443#sample"),
+            SourceResult(specs[1], error="article: subscription link missing"),
+            SourceResult(specs[2], "<html>No supported nodes</html>"),
+        ]
+        output = io.StringIO()
+        with TemporaryDirectory() as directory:
+            args = build_parser().parse_args(["--skip-benchmark", "--output", directory])
+            with (
+                patch.dict(os.environ, {"MAX_NODES": "0", "MAX_OUTPUT_NODES": "0"}),
+                patch("subbench.cli.load_sources", return_value=specs),
+                patch("subbench.cli.fetch_sources", return_value=results),
+                redirect_stdout(output),
+            ):
+                self.assertEqual(run(args), 0)
+            report = json.loads((Path(directory) / "report.json").read_text(encoding="utf-8"))
+        self.assertEqual(report["node_count"], 1)
+        self.assertEqual({entry["source"] for entry in report["source_errors"]}, {"failed", "empty"})
+        self.assertIn("Source result for good: 1 supported nodes.", output.getvalue())
+        self.assertIn("Source parse failed for empty:", output.getvalue())
+        self.assertIn("Fetched 1/3 sources with supported nodes; 2 failed; parsed 1 candidate nodes.", output.getvalue())
+        self.assertIn("Published 1 nodes; 1/3 sources supplied candidates.", output.getvalue())
+
     def test_all_sources_are_deduplicated_before_every_remaining_node_is_tested(self):
         uri = "vless://user@example.com:443?security=tls&type=ws&sni=cdn.example.com&path=/edge#first"
         proxy = {**parse_uri(uri, "first").clash, "name": "duplicate", "sni": "cdn.example.com"}

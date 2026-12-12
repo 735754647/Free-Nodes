@@ -1,4 +1,6 @@
+import io
 import unittest
+from contextlib import redirect_stdout
 from unittest.mock import patch
 
 import requests
@@ -78,6 +80,27 @@ class SourceTests(unittest.TestCase):
         self.assertEqual(results[0].text, "vless://example")
         self.assertIsNone(results[0].error)
         self.assertEqual(requester.call_count, 2)
+
+    def test_retry_and_final_failure_logs_identify_source_without_leaking_private_url(self):
+        url = "https://example.com/sub/private-token?key=private-key"
+        error = requests.ConnectTimeout(f"Connection timed out for {url}")
+        output = io.StringIO()
+        with (
+            patch("subbench.sources.requests.get", side_effect=error) as requester,
+            redirect_stdout(output),
+        ):
+            result = fetch_sources(
+                [SourceSpec(name=url, url=url)], workers=1,
+                retries=3, retry_backoff_seconds=0,
+            )[0]
+        self.assertEqual(requester.call_count, 4)
+        self.assertIsNone(result.text)
+        self.assertEqual(result.error, "subscription: ConnectTimeout")
+        log = output.getvalue()
+        self.assertIn("Source example.com [subscription] attempt 1/4", log)
+        self.assertIn("Source fetch failed for example.com: subscription: ConnectTimeout", log)
+        self.assertNotIn("private-token", log)
+        self.assertNotIn("private-key", log)
 
 
 if __name__ == "__main__":

@@ -1,4 +1,6 @@
+import io
 import unittest
+from contextlib import redirect_stdout
 from unittest.mock import patch
 
 import requests
@@ -73,6 +75,22 @@ class YudouSourceTests(unittest.TestCase):
             [YAML_URL + "?format=clash&download=1"],
         )
 
+    def test_fetches_current_shop_domain_without_accepting_lookalike_hosts(self):
+        yaml_url = "https://cc.yudou89.shop/202612/20261212mj4eta.yaml"
+        text_url = "https://cc.yudou89.shop/202612/20261212bag5se.txt"
+        article = (
+            f'<div style="display:none"><p>{text_url}</p><p>{yaml_url}</p></div>'
+            '<p>https://cc.yudou89.shop.example.com/other.yaml</p>'
+            '<p>https://notyudou89.shop/other.yaml</p>'
+        )
+        self.assertEqual(_extract_yudou_subscription_urls(article), [yaml_url, text_url])
+        responses = [DummyResponse(LANDING), DummyResponse(article), DummyResponse(SUBSCRIPTION)]
+        with patch("subbench.sources.requests.get", side_effect=responses) as requester:
+            result = fetch_sources([SourceSpec("Yudou", HOME)], workers=1)[0]
+        self.assertIsNone(result.error)
+        self.assertEqual(result.text, SUBSCRIPTION)
+        self.assertEqual([call.args[0] for call in requester.call_args_list], [HOME, ARTICLE, yaml_url])
+
     def test_fetches_latest_article_without_password_or_cookie(self):
         responses = [DummyResponse(LANDING), DummyResponse(HIDDEN), DummyResponse(SUBSCRIPTION)]
         with patch("subbench.sources.requests.get", side_effect=responses) as requester:
@@ -114,11 +132,18 @@ class YudouSourceTests(unittest.TestCase):
     def test_protected_article_reports_error_without_choosing_old_article(self):
         landing = LANDING + '<a href="/2228.html">2026\u5e7411\u670810\u65e5\u8282\u70b9</a>'
         responses = [DummyResponse(landing), DummyResponse('<form><input type="password"></form>')]
-        with patch("subbench.sources.requests.get", side_effect=responses) as requester:
+        output = io.StringIO()
+        with (
+            patch("subbench.sources.requests.get", side_effect=responses) as requester,
+            redirect_stdout(output),
+        ):
             result = fetch_sources([SourceSpec("Yudou", HOME)], workers=1)[0]
         self.assertIsNone(result.text)
         self.assertIn("did not expose a subscription URL", result.error)
         self.assertEqual(requester.call_count, 2)
+        self.assertIn(f"Resolved the latest Yudou node article: {ARTICLE}", output.getvalue())
+        self.assertIn("Source fetch failed for Yudou: article:", output.getvalue())
+        self.assertIn("did not expose a subscription URL", output.getvalue())
 
     def test_missing_articles_reports_source_error(self):
         with patch("subbench.sources.requests.get", return_value=DummyResponse("<html>Empty</html>")):

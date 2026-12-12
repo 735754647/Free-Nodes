@@ -35,6 +35,22 @@ class SourceResult:
     error: str | None = None
 
 
+def source_log_name(spec: SourceSpec) -> str:
+    # Unlabelled private sources use their URL as a name; omit paths and tokens.
+    return re.sub(
+        r"https?://\S+",
+        lambda match: urlsplit(match.group()).hostname or "subscription",
+        " ".join(spec.name.split()),
+    )
+
+
+def _fetch_error_message(exc: Exception) -> str:
+    if isinstance(exc, requests.RequestException):
+        status = getattr(getattr(exc, "response", None), "status_code", None)
+        return f"{type(exc).__name__}" + (f" (HTTP {status})" if status else "")
+    return str(exc)
+
+
 def _is_v2nodes_landing_page(url: str) -> bool:
     parsed = urlsplit(url)
     hostname = (parsed.hostname or "").lower()
@@ -115,7 +131,7 @@ def _extract_yudou_subscription_urls(document: str) -> list[str]:
     for url in re.findall(r"https://[^\s<>\"']+", html.unescape(document)):
         parsed = urlsplit(url)
         if (
-            re.fullmatch(r"(?:[a-z0-9-]+\.)*yudou\d+\.top", parsed.hostname or "")
+            re.fullmatch(r"(?:[a-z0-9-]+\.)*yudou\d+\.(?:top|shop)", parsed.hostname or "")
             and Path(parsed.path).suffix.lower() in {".yaml", ".yml", ".txt"}
             and url not in urls
         ):
@@ -231,7 +247,7 @@ def fetch_sources(
     connect_timeout = min(15.0, max(1.0, timeout_seconds))
     read_timeout = max(connect_timeout, timeout_seconds)
 
-    def download(url: str) -> str:
+    def download(url: str, source_name: str, stage: str) -> str:
         last_error: Exception | None = None
         for attempt in range(1, max_attempts + 1):
             response = None
@@ -258,8 +274,8 @@ def fetch_sources(
                     raise
                 delay = max(0.0, retry_backoff_seconds) * attempt
                 print(
-                    f"Source fetch attempt {attempt}/{max_attempts} failed with "
-                    f"{type(exc).__name__}; retrying in {delay:.1f}s.",
+                    f"Source {source_name} [{stage}] attempt {attempt}/{max_attempts} "
+                    f"failed with {_fetch_error_message(exc)}; retrying in {delay:.1f}s.",
                     flush=True,
                 )
                 if delay:
@@ -272,26 +288,35 @@ def fetch_sources(
         raise RuntimeError("source download failed without an error")
 
     def fetch(spec: SourceSpec) -> SourceResult:
+        source_name = source_log_name(spec)
+        stage = "subscription"
+        print(f"Fetching source: {source_name}.", flush=True)
         try:
             url = spec.url
             if _is_cfmem_landing_page(url):
-                article_url = _extract_cfmem_article_url(download(url), url)
-                subscriptions = _extract_cfmem_subscription_urls(download(article_url), article_url)
+                stage = "homepage"
+                article_url = _extract_cfmem_article_url(download(url, source_name, stage), url)
                 print(f"Resolved the latest CFmem node article: {article_url}", flush=True)
+                stage = "article"
+                subscriptions = _extract_cfmem_subscription_urls(
+                    download(article_url, source_name, stage), article_url,
+                )
+                print(f"Found {len(subscriptions)} subscription links for {source_name}.", flush=True)
                 failures: list[str] = []
-                for subscription_url in subscriptions:
+                for index, subscription_url in enumerate(subscriptions, start=1):
+                    stage = f"subscription {index}/{len(subscriptions)}"
                     try:
-                        text = download(subscription_url)
+                        text = download(subscription_url, source_name, stage)
                         parsed_nodes = parse_document(text, spec.name)
                         if not parsed_nodes:
                             raise ValueError("subscription did not contain supported nodes")
                         print(
-                            f"Fetched {len(parsed_nodes)} supported nodes for {spec.name}.",
+                            f"Fetched {len(parsed_nodes)} supported nodes for {source_name}.",
                             flush=True,
                         )
                         return SourceResult(source=spec, text=text)
                     except (requests.RequestException, ValueError) as exc:
-                        failures.append(str(exc))
+                        failures.append(_fetch_error_message(exc))
                         print(
                             f"CFmem subscription attempt failed with {type(exc).__name__}; "
                             "trying any remaining article links.",
@@ -299,23 +324,31 @@ def fetch_sources(
                         )
                 raise ValueError("All CFmem subscription links failed: " + "; ".join(failures))
             if _is_yudou_landing_page(url):
-                article_url = _extract_yudou_article_url(download(url), url)
-                subscriptions = _extract_yudou_subscription_urls(download(article_url))
+                stage = "homepage"
+                article_url = _extract_yudou_article_url(download(url, source_name, stage), url)
                 print(f"Resolved the latest Yudou node article: {article_url}", flush=True)
+                stage = "article"
+                subscriptions = _extract_yudou_subscription_urls(download(article_url, source_name, stage))
+                print(f"Found {len(subscriptions)} subscription links for {source_name}.", flush=True)
                 failures: list[str] = []
-                for subscription_url in subscriptions:
+                for index, subscription_url in enumerate(subscriptions, start=1):
+                    stage = f"subscription {index}/{len(subscriptions)}"
+                    print(
+                        f"Fetching {source_name} {stage} from {urlsplit(subscription_url).hostname}.",
+                        flush=True,
+                    )
                     try:
-                        text = download(subscription_url)
+                        text = download(subscription_url, source_name, stage)
                         parsed_nodes = parse_document(text, spec.name)
                         if not parsed_nodes:
                             raise ValueError("subscription did not contain supported nodes")
                         print(
-                            f"Fetched {len(parsed_nodes)} supported nodes for {spec.name}.",
+                            f"Fetched {len(parsed_nodes)} supported nodes for {source_name}.",
                             flush=True,
                         )
                         return SourceResult(source=spec, text=text)
                     except (requests.RequestException, ValueError) as exc:
-                        failures.append(str(exc))
+                        failures.append(_fetch_error_message(exc))
                         print(
                             f"Yudou subscription attempt failed with {type(exc).__name__}; "
                             "trying any remaining article links.",
@@ -323,11 +356,15 @@ def fetch_sources(
                         )
                 raise ValueError("All Yudou subscription links failed: " + "; ".join(failures))
             if _is_v2nodes_landing_page(url):
-                url = _extract_v2nodes_subscription_url(download(url))
-                print(f"Resolved the current V2Nodes subscription for {spec.name}.", flush=True)
-            return SourceResult(source=spec, text=download(url))
+                stage = "homepage"
+                url = _extract_v2nodes_subscription_url(download(url, source_name, stage))
+                print(f"Resolved the current V2Nodes subscription for {source_name}.", flush=True)
+                stage = "subscription"
+            return SourceResult(source=spec, text=download(url, source_name, stage))
         except (requests.RequestException, ValueError) as exc:
-            return SourceResult(source=spec, error=str(exc))
+            error = f"{stage}: {_fetch_error_message(exc)}"
+            print(f"Source fetch failed for {source_name}: {error}", flush=True)
+            return SourceResult(source=spec, error=error)
 
     results: list[SourceResult] = []
     with ThreadPoolExecutor(max_workers=max(1, workers)) as executor:

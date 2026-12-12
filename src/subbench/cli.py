@@ -11,7 +11,7 @@ from .models import Node
 from .output import prepare_names, write_outputs
 from .parsers import parse_document
 from .prefilter import aliyun_tcp_prefilter, normalize_aliyun_url, tcp_prefilter
-from .sources import fetch_sources, load_sources
+from .sources import fetch_sources, load_sources, source_log_name
 
 
 def _int_env(name: str, default: int) -> int:
@@ -93,13 +93,29 @@ def run(args: argparse.Namespace) -> int:
     nodes: list[Node] = []
     source_errors: list[dict[str, str]] = []
     skipped_nodes: list[str] = []
+    successful_sources = 0
     for result in source_results:
         if result.error:
             source_errors.append({"source": result.source.name, "error": result.error})
             continue
-        nodes.extend(parse_document(result.text or "", result.source.name, skipped_nodes))
+        parsed_nodes = parse_document(result.text or "", result.source.name, skipped_nodes)
+        if not parsed_nodes:
+            error = "Source did not contain supported nodes."
+            source_errors.append({"source": result.source.name, "error": error})
+            print(f"Source parse failed for {source_log_name(result.source)}: {error}", flush=True)
+            continue
+        nodes.extend(parsed_nodes)
+        successful_sources += 1
+        print(
+            f"Source result for {source_log_name(result.source)}: {len(parsed_nodes)} supported nodes.",
+            flush=True,
+        )
 
-    print(f"Fetched {len(source_results)} sources and parsed {len(nodes)} candidate nodes.")
+    print(
+        f"Fetched {successful_sources}/{len(source_results)} sources with supported nodes; "
+        f"{len(source_errors)} failed; parsed {len(nodes)} candidate nodes.",
+        flush=True,
+    )
     if skipped_nodes:
         print(
             f"Skipped {len(skipped_nodes)} nodes with unsupported Mihomo encryption parameters.",
@@ -222,7 +238,7 @@ def run(args: argparse.Namespace) -> int:
         print("No nodes passed the configured latency/speed filters; publishing an empty subscription.")
 
     write_outputs(Path(args.output), nodes, source_errors)
-    print(f"Published {len(nodes)} nodes from {len(source_specs)} sources.")
+    print(f"Published {len(nodes)} nodes; {successful_sources}/{len(source_specs)} sources supplied candidates.")
     return 0
 
 
