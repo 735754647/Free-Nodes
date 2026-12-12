@@ -15,16 +15,17 @@ from test_sources import DummyResponse
 
 
 HOME = "https://www.cfmem.com/"
-ARTICLE = "https://www.cfmem.com/2026/11/20261116-27-trojan-2-hysteria2-1-vless.html"
+ARTICLE = "https://www.cfmem.com/nodes/2026-12-12-0800/"
+LEGACY_ARTICLE = "https://www.cfmem.com/2026/11/20261116-27-trojan-2-hysteria2-1-vless.html"
 TOKEN = "a" * 64
 MIHOMO_URL = f"https://nodebuf.com/node-sub/{TOKEN}/mihomo"
 V2RAY_URL = f"https://nodebuf.com/node-sub/{TOKEN}/v2ray"
 OLDER_ARTICLE = (
-    "<a href='/2026/11/20261115-30-older.html'>"
-    "2026\u5e7411\u670815\u65e5 \u514d\u8d39\u8282\u70b9\u66f4\u65b0</a>"
+    "<a href='/nodes/2026-12-11-2000/'>"
+    "2026\u5e7412\u670811\u65e5 \u514d\u8d39\u8282\u70b9\u66f4\u65b0</a>"
 )
 LATEST_ARTICLE = (
-    f"<a href='{ARTICLE}'><span>2026\u5e7411\u670816\u65e5</span> "
+    f"<a href='{ARTICLE}'><span>2026\u5e7412\u670812\u65e5</span> "
     "\u514d\u8d39\u8282\u70b9\u66f4\u65b0</a>"
 )
 ARTICLE_HTML = (
@@ -65,19 +66,24 @@ class CfmemSourceTests(unittest.TestCase):
 
     def test_same_day_article_order_is_preserved(self):
         other = (
-            "https://www.cfmem.com/2026/11/20261116-29-other.html"
+            "https://www.cfmem.com/nodes/2026-12-12-0900/"
         )
         document = LATEST_ARTICLE + (
-            f"<a href='{other}'>2026\u5e7411\u670816\u65e5 \u514d\u8d39\u8282\u70b9</a>"
+            f"<a href='{other}'>2026\u5e7412\u670812\u65e5 \u514d\u8d39\u8282\u70b9</a>"
         )
         self.assertEqual(_extract_cfmem_article_url(document, HOME), ARTICLE)
+
+    def test_rejects_legacy_article_path(self):
+        document = f"<a href='{LEGACY_ARTICLE}'>2026\u5e7412\u670812\u65e5 \u514d\u8d39\u8282\u70b9</a>"
+        with self.assertRaisesRegex(ValueError, "did not contain"):
+            _extract_cfmem_article_url(document, HOME)
 
     def test_ignores_invalid_dates_and_external_article_links(self):
         document = (
             LATEST_ARTICLE
-            + "<a href='/2026/11/20261132-invalid.html'>"
+            + "<a href='/nodes/2026-13-32-0900/'>"
             "2099\u5e7413\u670832\u65e5 \u514d\u8d39\u8282\u70b9</a>"
-            + "<a href='https://evil.example/2026/11/20261130-post.html'>"
+            + "<a href='https://evil.example/nodes/2099-11-30-0900/'>"
             "2099\u5e7411\u670830\u65e5 \u514d\u8d39\u8282\u70b9</a>"
         )
         self.assertEqual(_extract_cfmem_article_url(document, HOME), ARTICLE)

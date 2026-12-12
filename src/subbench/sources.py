@@ -152,7 +152,7 @@ def _extract_cfmem_article_url(document: str, homepage: str) -> str:
             not match
             or parsed.scheme != "https"
             or parsed.hostname not in {"cfmem.com", "www.cfmem.com"}
-            or not re.fullmatch(r"/\d{4}/\d{1,2}/\d{8}-.+\.html", parsed.path)
+            or not re.fullmatch(r"/nodes/\d{4}-\d{2}-\d{2}-\d{4,}/?", parsed.path)
         ):
             continue
         try:
