@@ -20,6 +20,7 @@ _V2NODES_SUBSCRIPTION_RE = re.compile(
     r"https://www\.v2nodes\.com/subscriptions/country/all/\?key=[A-Za-z0-9_-]+",
     re.IGNORECASE,
 )
+_YUDOU_SITE_HOSTS = {"yudou789.top", "www.yudou789.top", "yudou99.com", "www.yudou99.com"}
 
 
 @dataclass(frozen=True)
@@ -69,7 +70,7 @@ def _is_yudou_landing_page(url: str) -> bool:
     parsed = urlsplit(url)
     return (
         parsed.scheme == "https"
-        and parsed.hostname in {"yudou789.top", "www.yudou789.top"}
+        and parsed.hostname in _YUDOU_SITE_HOSTS
         and parsed.path.rstrip("/") == ""
         and not parsed.query
     )
@@ -111,7 +112,7 @@ def _extract_yudou_article_url(document: str, homepage: str) -> str:
         if (
             not match
             or parsed.scheme != "https"
-            or parsed.hostname not in {"yudou789.top", "www.yudou789.top"}
+            or parsed.hostname not in _YUDOU_SITE_HOSTS
             or not re.fullmatch(r"/\d+\.html", parsed.path)
         ):
             continue

@@ -15,8 +15,8 @@ from subbench.sources import (
 from test_sources import DummyResponse
 
 
-HOME = "https://www.yudou789.top/"
-ARTICLE = "https://www.yudou789.top/2236.html"
+HOME = "https://www.yudou99.com/"
+ARTICLE = "https://www.yudou99.com/2236.html"
 YAML_URL = "https://uu.yudou226.top/202611/20261111mh8eta.yaml"
 TEXT_URL = "https://uu.yudou226.top/202611/20261111bax7se.txt"
 LANDING = '<a href="/2236.html">2026\u5e7411\u670811\u65e5\u8282\u70b9</a>'
@@ -34,6 +34,7 @@ RAW_SUBSCRIPTION = "trojan://example@example.com:443#sample"
 class YudouSourceTests(unittest.TestCase):
     def test_only_recognizes_configured_homepage(self):
         self.assertTrue(_is_yudou_landing_page(HOME))
+        self.assertTrue(_is_yudou_landing_page("https://www.yudou789.top/"))
         self.assertTrue(_is_yudou_landing_page("https://yudou789.top"))
         self.assertFalse(_is_yudou_landing_page(ARTICLE))
         self.assertFalse(_is_yudou_landing_page(HOME + "?golink=example"))
@@ -46,6 +47,18 @@ class YudouSourceTests(unittest.TestCase):
             + '<a href="/2228.html"><span>2026\u5e7411\u670810\u65e5</span>\u8282\u70b9</a>'
         )
         self.assertEqual(_extract_yudou_article_url(document, HOME), ARTICLE)
+
+    def test_accepts_canonical_domain_and_rejects_lookalike_article_domains(self):
+        document = (
+            '<a href="https://www.yudou99.com/2402.html">'
+            '2026年12月13日免费精选节点221条</a>'
+            '<a href="https://yudou99.com.example.net/9999.html">'
+            '2026年12月14日免费节点</a>'
+        )
+        self.assertEqual(
+            _extract_yudou_article_url(document, HOME),
+            "https://www.yudou99.com/2402.html",
+        )
 
     def test_ignores_invalid_dates_external_links_and_other_articles(self):
         document = (
