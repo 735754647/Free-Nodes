@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import socket
 import subprocess
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -11,6 +12,23 @@ from urllib.parse import quote
 import requests
 
 from .models import Node
+
+
+def _reserve_local_ports(count: int) -> tuple[list[socket.socket], list[int]]:
+    reservations: list[socket.socket] = []
+    ports: list[int] = []
+    try:
+        for _ in range(count):
+            reservation = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            reservations.append(reservation)
+            reservation.bind(("127.0.0.1", 0))
+            reservation.listen(1)
+            ports.append(reservation.getsockname()[1])
+    except OSError as exc:
+        for reservation in reservations:
+            reservation.close()
+        raise RuntimeError(f"Could not reserve {count} local Mihomo ports: {exc}") from exc
+    return reservations, ports
 
 
 def _parse_geo_payload(text: str) -> tuple[str | None, str | None]:
@@ -61,28 +79,39 @@ class MihomoBenchmark:
         self.geo_workers = max(1, geo_workers or workers)
         self.latency_attempts = max(1, latency_attempts)
         self.speed_enabled = speed_enabled
-        self.controller = "http://127.0.0.1:9090"
-        self.proxy_port = 7890
-        self.listener_port_base = 20000
-        testable_nodes = [node for node in nodes if node.clash]
-        if testable_nodes and self.listener_port_base + len(testable_nodes) - 1 > 65535:
-            raise ValueError("Too many nodes for dedicated Mihomo benchmark listeners.")
-        self.node_proxy_ports = {
-            node.name: self.listener_port_base + index
-            for index, node in enumerate(testable_nodes)
-        }
+        self.controller = ""
+        self.proxy_port = 0
+        self.node_proxy_ports: dict[str, int] = {}
+        self.testable_nodes = [node for node in nodes if node.clash]
         self.process: subprocess.Popen[str] | None = None
         self.log_handle = None
 
     def __enter__(self) -> "MihomoBenchmark":
         self.workdir.mkdir(parents=True, exist_ok=True)
         config_path = self.workdir / "mihomo-benchmark.yaml"
-        write_mihomo_config(config_path, self.nodes, self.node_proxy_ports)
-        config_path.write_text(
-            "external-controller: 127.0.0.1:9090\n"
-            + config_path.read_text(encoding="utf-8"),
-            encoding="utf-8",
-        )
+        reservations, ports = _reserve_local_ports(2 + len(self.testable_nodes))
+        self.controller = f"http://127.0.0.1:{ports[0]}"
+        self.proxy_port = ports[1]
+        self.node_proxy_ports = dict(zip(
+            (node.name for node in self.testable_nodes),
+            ports[2:],
+            strict=True,
+        ))
+        try:
+            write_mihomo_config(
+                config_path,
+                self.nodes,
+                self.node_proxy_ports,
+                mixed_port=self.proxy_port,
+            )
+            config_path.write_text(
+                f"external-controller: 127.0.0.1:{ports[0]}\n"
+                + config_path.read_text(encoding="utf-8"),
+                encoding="utf-8",
+            )
+        finally:
+            for reservation in reservations:
+                reservation.close()
         log_path = self.workdir / "mihomo.log"
         self.log_handle = log_path.open("w", encoding="utf-8")
         failure_reason = "Mihomo did not start within 60 seconds."
@@ -256,6 +285,7 @@ def write_mihomo_config(
     path: Path,
     nodes: list[Node],
     listener_ports: dict[str, int] | None = None,
+    mixed_port: int = 7890,
 ) -> None:
     import yaml
 
@@ -290,7 +320,7 @@ def write_mihomo_config(
 
     names = [node.name for node in nodes if node.clash]
     document = {
-        "mixed-port": 7890,
+        "mixed-port": mixed_port,
         "allow-lan": False,
         "mode": "rule",
         "log-level": "warning",

@@ -6,7 +6,12 @@ from unittest.mock import patch
 import requests
 import yaml
 
-from subbench.benchmark import MihomoBenchmark, _parse_geo_payload, write_mihomo_config
+from subbench.benchmark import (
+    MihomoBenchmark,
+    _parse_geo_payload,
+    _reserve_local_ports,
+    write_mihomo_config,
+)
 from subbench.cli import _filter_benchmarked_nodes, _rename_nodes_by_country
 from subbench.models import Node
 
@@ -181,6 +186,16 @@ class BenchmarkTests(unittest.TestCase):
             ],
         )
 
+    def test_dynamic_benchmark_ports_are_unique_and_bindable(self):
+        reservations, ports = _reserve_local_ports(8)
+        try:
+            self.assertEqual(len(ports), 8)
+            self.assertEqual(len(set(ports)), 8)
+            self.assertTrue(all(reservation.getsockname()[1] in ports for reservation in reservations))
+        finally:
+            for reservation in reservations:
+                reservation.close()
+
     def test_reality_short_id_with_leading_zero_is_quoted(self):
         node = make_node("reality")
         node.clash["tls"] = True
@@ -270,6 +285,25 @@ class BenchmarkStartupTests(unittest.TestCase):
                 popen.return_value.terminate.assert_not_called()
             popen.return_value.terminate.assert_called_once()
         self.assertTrue(self.benchmark.log_handle.closed)
+
+    def test_startup_config_uses_reserved_dynamic_ports(self):
+        with (
+            patch("subbench.benchmark.subprocess.Popen") as popen,
+            patch("subbench.benchmark.requests.get") as request,
+        ):
+            popen.return_value.poll.return_value = None
+            request.return_value.ok = True
+            with self.benchmark as benchmark:
+                document = yaml.safe_load(
+                    (benchmark.workdir / "mihomo-benchmark.yaml").read_text(encoding="utf-8")
+                )
+                controller_port = int(benchmark.controller.rsplit(":", 1)[1])
+                listener_port = benchmark.node_proxy_ports["one"]
+                self.assertNotEqual(controller_port, 9090)
+                self.assertNotEqual(listener_port, 20000)
+                self.assertEqual(document["external-controller"], f"127.0.0.1:{controller_port}")
+                self.assertEqual(document["mixed-port"], benchmark.proxy_port)
+                self.assertEqual(document["listeners"][0]["port"], listener_port)
 
 
 if __name__ == "__main__":
