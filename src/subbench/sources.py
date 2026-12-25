@@ -155,41 +155,13 @@ def _is_cfmem_landing_page(url: str) -> bool:
     )
 
 
-def _extract_cfmem_article_url(document: str, homepage: str) -> str:
-    parser = _ArticleLinksParser()
-    parser.feed(document)
-    latest: tuple[date, str] | None = None
-    for href, title in parser.links:
-        if "\u514d\u8d39\u8282\u70b9" not in title:
-            continue
-        match = re.search(r"(\d{4})\u5e74(\d{1,2})\u6708(\d{1,2})\u65e5", title)
-        url = urljoin(homepage, href)
-        parsed = urlsplit(url)
-        if (
-            not match
-            or parsed.scheme != "https"
-            or parsed.hostname not in {"cfmem.com", "www.cfmem.com"}
-            or not re.fullmatch(r"/nodes/\d{4}-\d{2}-\d{2}-\d{4,}/?", parsed.path)
-        ):
-            continue
-        try:
-            article_date = date(*(int(value) for value in match.groups()))
-        except ValueError:
-            continue
-        if latest is None or article_date > latest[0]:
-            latest = (article_date, url)
-    if latest is None:
-        raise ValueError("CFmem landing page did not contain a dated free-node article")
-    return latest[1]
-
-
-def _extract_cfmem_subscription_urls(document: str, article_url: str) -> list[str]:
+def _extract_cfmem_subscription_urls(document: str, page_url: str) -> list[str]:
     parser = _ArticleLinksParser()
     parser.feed(document)
     urls: list[tuple[int, str]] = []
     format_priority = {"mihomo": 0, "v2ray": 1}
     for href, _ in parser.links:
-        url = urljoin(article_url, html.unescape(href))
+        url = urljoin(page_url, html.unescape(href))
         parsed = urlsplit(url)
         match = re.fullmatch(
             r"/node-sub/[A-Za-z0-9_-]{16,128}/(mihomo|v2ray)",
@@ -205,7 +177,7 @@ def _extract_cfmem_subscription_urls(document: str, article_url: str) -> list[st
         if all(existing != url for _, existing in urls):
             urls.append((format_priority[match.group(1).lower()], url))
     if not urls:
-        raise ValueError("CFmem article did not expose a supported nodebuf subscription URL")
+        raise ValueError("CFmem subscription page did not expose a supported nodebuf subscription URL")
     return [url for _, url in sorted(urls)]
 
 
@@ -295,12 +267,11 @@ def fetch_sources(
         try:
             url = spec.url
             if _is_cfmem_landing_page(url):
-                stage = "homepage"
-                article_url = _extract_cfmem_article_url(download(url, source_name, stage), url)
-                print(f"Resolved the latest CFmem node article: {article_url}", flush=True)
-                stage = "article"
+                subscription_page_url = urljoin(url, "free-subscription/")
+                stage = "subscription page"
+                print(f"Resolved the CFmem public subscription page: {subscription_page_url}", flush=True)
                 subscriptions = _extract_cfmem_subscription_urls(
-                    download(article_url, source_name, stage), article_url,
+                    download(subscription_page_url, source_name, stage), subscription_page_url,
                 )
                 print(f"Found {len(subscriptions)} subscription links for {source_name}.", flush=True)
                 failures: list[str] = []
@@ -320,7 +291,7 @@ def fetch_sources(
                         failures.append(_fetch_error_message(exc))
                         print(
                             f"CFmem subscription attempt failed with {type(exc).__name__}; "
-                            "trying any remaining article links.",
+                            "trying any remaining subscription links.",
                             flush=True,
                         )
                 raise ValueError("All CFmem subscription links failed: " + "; ".join(failures))
