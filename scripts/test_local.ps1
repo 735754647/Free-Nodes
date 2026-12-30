@@ -18,7 +18,7 @@ $env:SOURCE_RETRIES = "$SourceRetries"
 $env:SOURCE_RETRY_BACKOFF_SECONDS = "2"
 $env:FETCH_WORKERS = "$FetchWorkers"
 $ProjectRoot = Split-Path -Parent $PSScriptRoot
-$Mihomo = Join-Path $ProjectRoot ".bin\mihomo.exe"
+$Mihomo = Join-Path $ProjectRoot "vendor\mihomo\windows-amd64\mihomo.exe"
 $RuntimeDir = Join-Path $ProjectRoot ".runtime\python"
 $Output = Join-Path $ProjectRoot "public-local"
 $WorkDir = Join-Path $ProjectRoot ".work-local"
@@ -69,20 +69,17 @@ try {
         throw "Failed to prepare the Python project."
     }
 
-    if (-not (Test-Path $Mihomo)) {
-        $BundledMihomo = Get-ChildItem -Path $ProjectRoot -Filter "mihomo.exe" -File -Recurse -ErrorAction SilentlyContinue |
-            Where-Object { $_.FullName -ne $Mihomo } |
-            Select-Object -ExpandProperty FullName -First 1
-        New-Item -ItemType Directory -Path (Split-Path -Parent $Mihomo) -Force | Out-Null
-        if ($BundledMihomo) {
-            Copy-Item -LiteralPath $BundledMihomo -Destination $Mihomo -Force
-        } else {
+    if (-not (Test-Path -LiteralPath $Mihomo -PathType Leaf)) {
+        $Mihomo = Join-Path $ProjectRoot ".bin\mihomo.exe"
+        if (-not (Test-Path -LiteralPath $Mihomo -PathType Leaf)) {
             & $PythonExe scripts/install_mihomo.py --output $Mihomo
             if ($LASTEXITCODE -ne 0) {
                 throw "Failed to install Mihomo."
             }
         }
     }
+    & $Mihomo -v
+    if ($LASTEXITCODE -ne 0) { throw "Failed to run Mihomo at $Mihomo." }
 
     $env:MAX_NODES = "$MaxNodes"
     $env:MAX_OUTPUT_NODES = "$MaxNodes"

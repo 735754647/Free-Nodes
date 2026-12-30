@@ -56,14 +56,12 @@ jobs:
           $files = @($tree.tree | Where-Object {
             $_.type -eq 'blob' -and (
               $_.path -eq 'pyproject.toml' -or
-              $_.path -eq 'scripts/install_mihomo.py' -or
               $_.path -eq 'scripts/select_artifact_proxy.py' -or
               $_.path -like 'config/*' -or
               $_.path -like 'src/*'
             )
           })
           if (-not ($files | Where-Object { $_.path -eq 'pyproject.toml' }) -or
-              -not ($files | Where-Object { $_.path -eq 'scripts/install_mihomo.py' }) -or
               -not ($files | Where-Object { $_.path -eq 'scripts/select_artifact_proxy.py' }) -or
               -not ($files | Where-Object { $_.path -like 'src/*' })) {
             throw 'GitHub tree did not contain the required build files.'
@@ -94,6 +92,35 @@ jobs:
             [System.IO.File]::WriteAllBytes($destination, $bytes)
           }
           Write-Host "Downloaded $($files.Count) required source files for $ref via GitHub API."
+
+          # Reuse a local executable only when it matches the selected commit.
+          $mihomo = $tree.tree | Where-Object { $_.path -eq 'vendor/mihomo/windows-amd64/mihomo.exe' -and $_.type -eq 'blob' }
+          if (-not $mihomo) { throw "Missing bundled Mihomo for $ref." }
+          $destination = Join-Path $workspace '.bin\mihomo.exe'
+          New-Item -ItemType Directory -Path (Split-Path -Parent $destination) -Force | Out-Null
+          $cache = Join-Path $env:RUNNER_TOOL_CACHE "Free-Nodes\mihomo\$($mihomo.sha)\mihomo.exe"
+          $runnerBinary = Join-Path (Split-Path -Parent $runnerWorkRoot) 'tools\mihomo.exe'
+          $git = Get-Command git.exe -ErrorAction SilentlyContinue
+          if ($git) {
+            foreach ($candidate in @($runnerBinary, $cache)) {
+              if ((Test-Path -LiteralPath $candidate -PathType Leaf) -and
+                  (& $git.Source hash-object --no-filters -- $candidate) -eq $mihomo.sha) {
+                Copy-Item -LiteralPath $candidate -Destination $destination
+                Write-Host "Using verified Mihomo from $candidate"
+                break
+              }
+            }
+          }
+          if (-not (Test-Path -LiteralPath $destination)) {
+            $headers.Accept = 'application/vnd.github.raw+json'
+            Invoke-WebRequest -UseBasicParsing -Uri $mihomo.url -Headers $headers -OutFile $destination -TimeoutSec 180
+            if ((Get-Item -LiteralPath $destination).Length -ne $mihomo.size) { throw 'Incomplete Mihomo download.' }
+            if ($git) {
+              if ((& $git.Source hash-object --no-filters -- $destination) -ne $mihomo.sha) { throw 'Mihomo blob mismatch.' }
+              New-Item -ItemType Directory -Path (Split-Path -Parent $cache) -Force | Out-Null
+              Copy-Item -LiteralPath $destination -Destination $cache -Force
+            }
+          }
 
       - name: Check Python version
         shell: powershell -ExecutionPolicy Bypass -File {0}
@@ -209,34 +236,10 @@ jobs:
             "PYTHON_EXE=$venvPython" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
           }
 
-      - name: Install Mihomo
+      - name: Check Mihomo version
         run: |
-          $destination = Join-Path (Get-Location) '.bin\mihomo.exe'
-          New-Item -ItemType Directory -Path '.bin' -Force | Out-Null
-          $existingMihomo = Get-Command mihomo.exe -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source -First 1
-          if (-not $existingMihomo) {
-            $existingMihomo = Get-ChildItem -Path (Get-Location) -Filter 'mihomo.exe' -File -Recurse -ErrorAction SilentlyContinue |
-              Where-Object { $_.FullName -ne $destination } |
-              Select-Object -ExpandProperty FullName -First 1
-          }
-          if (-not $existingMihomo) {
-            $runnerMihomoCandidates = @()
-            if ($env:RUNNER_WORKSPACE) {
-              $runnerRoot = Split-Path -Parent (Split-Path -Parent $env:RUNNER_WORKSPACE)
-              $runnerMihomoCandidates += Join-Path $runnerRoot 'tools\mihomo.exe'
-            }
-            $runnerMihomoCandidates += 'C:\actions-runner\tools\mihomo.exe'
-            $existingMihomo = $runnerMihomoCandidates |
-              Where-Object { $_ -and (Test-Path -LiteralPath $_) } |
-              Select-Object -First 1
-          }
-          if ($existingMihomo) {
-            Copy-Item -LiteralPath $existingMihomo -Destination $destination -Force
-            Write-Host "Using bundled Mihomo: $existingMihomo"
-          } else {
-            & $env:PYTHON_EXE scripts/install_mihomo.py --output $destination
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          }
+          & .\.bin\mihomo.exe -v
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Build subscriptions
         id: build_subscriptions
